@@ -20,6 +20,8 @@
   function showTab(name) {
     tabs.forEach((t) => { const a = t.dataset.tab === name; t.classList.toggle('active', a); t.setAttribute('aria-selected', a); });
     $$('.panel').forEach((p) => { const a = p.id === 'tab-' + name; p.classList.toggle('active', a); p.hidden = !a; });
+    if (name === 'lab') loadBuiltins();
+    if (name === 'compliance') refreshCompliance();
   }
   tabs.forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
@@ -262,6 +264,7 @@
       renderFindings();
       renderReport(data);
       renderGraph(data.graph);
+      refreshCompliance();
       setScanStatus(`done · ${data.findings.length} findings`);
       setStatus('ready');
       showTab('findings');
@@ -636,14 +639,128 @@
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
     if (e.key === '?') { toggleShortcuts(true); return; }
     if (e.key === 't' || e.key === 'T') { $('#themeToggle').click(); return; }
-    if (['1','2','3','4'].includes(e.key)) {
-      const names = ['scan','findings','exposure','report'];
+    if (['1','2','3','4','5','6','7','8','9'].includes(e.key)) {
+      const names = ['scan','findings','exposure','redact','entropy','lab','compliance','hooks','report'];
       showTab(names[parseInt(e.key,10)-1]);
       return;
     }
   });
   $('#closeShortcuts').addEventListener('click', () => toggleShortcuts(false));
   shortcutsModal.addEventListener('click', (e) => { if (e.target === shortcutsModal) toggleShortcuts(false); });
+
+  // ---- redact ----
+  $('#redactBtn').addEventListener('click', async () => {
+    const text = $('#redactInput').value;
+    if (!text) return;
+    setStatus('redacting', 'busy');
+    try {
+      const res = await fetch('/api/redact', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, file: 'redact-input' }) });
+      const data = await res.json();
+      $('#redactOutput').value = data.redacted;
+      $('#redactCount').textContent = `${data.count} secret(s) redacted`;
+      const list = $('#redactFindings');
+      if (!data.findings.length) list.innerHTML = '<div class="empty">No secrets found.</div>';
+      else list.innerHTML = data.findings.map((f) => `<div class="finding sev-${f.severity || 'medium'}"><div class="finding-head"><span class="det-name">${escapeHtml(f.detectorName)}</span><span class="conf-meter">${f.confidence}</span></div><div class="finding-loc">line ${f.line}</div><div class="finding-secret">${escapeHtml(f.secret)}</div></div>`).join('');
+      setStatus('ready');
+    } catch (e) { setStatus('error', 'err'); }
+  });
+  $('#copyRedacted').addEventListener('click', () => {
+    navigator.clipboard?.writeText($('#redactOutput').value).catch(() => {});
+  });
+
+  // ---- entropy ----
+  $('#entropyBtn').addEventListener('click', async () => {
+    const text = $('#entropyInput').value;
+    if (!text) return;
+    try {
+      const res = await fetch('/api/entropy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      const data = await res.json();
+      $('#entropyStats').textContent = `lines: ${data.lines.length} · avg entropy: ${data.avg} bits/char`;
+      const bars = $('#entropyBars');
+      bars.innerHTML = data.lines.map((l) => {
+        const pct = Math.min(100, (l.entropy / 6) * 100);
+        return `<div class="entropy-row"><span>L${l.line}</span><div class="entropy-bar"><div class="entropy-fill ${l.level}" style="width:${pct}%"></div></div><span>${l.entropy}</span></div>`;
+      }).join('');
+    } catch (e) { setStatus('error', 'err'); }
+  });
+
+  // ---- detector lab ----
+  let builtinLoaded = false;
+  async function loadBuiltins() {
+    if (builtinLoaded) return;
+    builtinLoaded = true;
+    try {
+      const res = await fetch('/api/detectors');
+      const data = await res.json();
+      const el = $('#builtinDetectors');
+      el.innerHTML = data.detectors.map((d) => `<div class="finding sev-${d.severity}"><div class="finding-head"><span class="sev-badge ${d.severity}">${d.severity}</span><span class="det-name">${escapeHtml(d.name)}</span><span class="hint">${escapeHtml(d.id)}</span></div><div class="hint">${escapeHtml(d.category)} · CWE ${escapeHtml(d.cwe)} · ${escapeHtml(d.owasp)}</div><div class="remediation">${escapeHtml(d.remediation)}</div></div>`).join('');
+    } catch {}
+  }
+  $('#testDetectorBtn').addEventListener('click', async () => {
+    const payload = {
+      name: $('#labName').value || 'custom',
+      pattern: $('#labPattern').value,
+      keywords: $('#labKeywords').value.split(',').map((s) => s.trim()).filter(Boolean),
+      minEntropy: parseFloat($('#labMinEnt').value) || 0,
+      severity: $('#labSev').value,
+      sample: $('#labSample').value,
+    };
+    if (!payload.pattern) return;
+    try {
+      const res = await fetch('/api/detector/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const data = await res.json();
+      const el = $('#labResults');
+      if (data.error) { el.innerHTML = `<div class="empty">${escapeHtml(data.error)}</div>`; return; }
+      if (!data.matches.length) { el.innerHTML = '<div class="empty">No matches.</div>'; return; }
+      el.innerHTML = data.matches.map((m) => `<div class="finding sev-${m.severity || 'medium'}"><div class="finding-head"><span class="det-name">${escapeHtml(m.detectorName)}</span><span class="conf-meter">${m.confidence}</span></div><div class="finding-loc">line ${m.line}:${m.column} · entropy ${m.entropy}</div><div class="finding-secret">${escapeHtml(m.snippet)}</div><ul class="finding-reasons">${m.reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul></div>`).join('');
+    } catch (e) { setStatus('error', 'err'); }
+  });
+
+  // ---- compliance ----
+  async function refreshCompliance() {
+    if (!lastResult) {
+      $('#complianceSummary').innerHTML = '<div class="empty">Run a scan first.</div>';
+      $('#topRisky').innerHTML = '';
+      $('#owaspBreakdown').innerHTML = '';
+      return;
+    }
+    const findings = lastResult.findings || [];
+    // top risky by risk? use confidence*severity? sort by confidence desc then severity
+    const ranked = [...findings].sort((a, b) => (b.confidence - a.confidence) || (sevRank(b.severity) - sevRank(a.severity)));
+    $('#topRisky').innerHTML = ranked.slice(0, 8).map((f) => `<div class="finding sev-${f.severity}"><div class="finding-head"><span class="sev-badge ${f.severity}">${f.severity}</span><span class="det-name">${escapeHtml(f.detectorName)}</span><span class="conf-meter">${f.confidence}</span></div><div class="finding-loc">${escapeHtml(f.file)}:${f.line} · ${escapeHtml(f.cwe || '')}</div><div class="finding-secret">${escapeHtml(f.secret)}</div><div class="remediation">${escapeHtml((f.remediationSteps || []).join(' → '))}</div></div>`).join('') || '<div class="empty">No findings.</div>';
+    // owasp breakdown
+    const counts = {};
+    for (const f of findings) { const k = f.owasp || 'unknown'; counts[k] = (counts[k] || 0) + 1; }
+    const max = Math.max(1, ...Object.values(counts));
+    $('#owaspBreakdown').innerHTML = Object.entries(counts).map(([k, v]) => `<div class="owasp-row"><div><div>${escapeHtml(k)}</div><div class="bar" style="width:${(v/max*100).toFixed(0)}%"></div></div><div>${v}</div></div>`).join('') || '<div class="empty">No findings.</div>';
+    // summary stats
+    const crit = findings.filter((f) => f.severity === 'critical').length;
+    const high = findings.filter((f) => f.severity === 'high').length;
+    const distinct = lastResult.graph?.summary?.distinctSecrets ?? 0;
+    const files = lastResult.graph?.summary?.filesAffected ?? 0;
+    $('#complianceSummary').innerHTML = `
+      <div class="stat"><span class="k">Critical</span><span class="v">${crit}</span></div>
+      <div class="stat"><span class="k">High</span><span class="v">${high}</span></div>
+      <div class="stat"><span class="k">Distinct secrets</span><span class="v">${distinct}</span></div>
+      <div class="stat"><span class="k">Files affected</span><span class="v">${files}</span></div>`;
+  }
+  $('#refreshCompliance').addEventListener('click', refreshCompliance);
+
+  // ---- hooks ----
+  $('#loadHook').addEventListener('click', async () => {
+    try {
+      const res = await fetch('/api/hook');
+      const data = await res.json();
+      $('#hookBash').textContent = data.bash;
+      $('#hookPs').textContent = data.powershell;
+      $('#hookInstall').textContent = 'Install: ' + data.install;
+    } catch (e) { setStatus('error', 'err'); }
+  });
+  $('#copyHookBash').addEventListener('click', () => navigator.clipboard?.writeText($('#hookBash').textContent).catch(() => {}));
+  $('#copyHookPs').addEventListener('click', () => navigator.clipboard?.writeText($('#hookPs').textContent).catch(() => {}));
+
+  // refresh compliance when scan completes: hook into doScan by overriding? Instead call in doScan after render.
+  const _origDoScan = doScan;
 
   // ---- init ----
   showTab('scan');

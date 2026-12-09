@@ -26,6 +26,9 @@ export function toJSON(result) {
       verified: f.verified,
       placeholder: f.placeholder,
       remediation: f.remediation,
+      cwe: f.cwe,
+      owasp: f.owasp,
+      remediationSteps: f.remediationSteps,
     })),
     graph: graph || null,
   };

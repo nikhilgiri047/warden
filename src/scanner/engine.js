@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { DETECTORS, SEVERITY_RANK, mask, shannon, isPlaceholder } from './detectors.js';
+import { complianceFor } from './compliance.js';
 
 function lineInfo(text, index) {
   // returns { line, column, lineText }
@@ -132,6 +133,9 @@ export function scanText(text, options = {}) {
         verified: v,
         placeholder,
         remediation: det.remediation,
+        cwe: complianceFor(det.id).cwe,
+        owasp: complianceFor(det.id).owasp,
+        remediationSteps: complianceFor(det.id).steps,
         // offsets within snippet for highlighting
         matchStart: info.column - 1,
         matchEnd: info.column - 1 + secret.length,
@@ -163,6 +167,67 @@ function inTestPathFile(file) {
 
 // Re-export shannon/isPlaceholder for external use
 export { shannon, isPlaceholder, mask } from './detectors.js';
+
+export function redactText(text, file = '<input>') {
+  const findings = [];
+  const intervals = [];
+  if (typeof text !== 'string' || text.length === 0) return { redacted: text, findings };
+
+  for (const det of DETECTORS) {
+    if (det.keywordGated !== false && det.keywords && det.keywords.length > 0) {
+      const low = text.toLowerCase();
+      if (!det.keywords.some((k) => low.includes(k.toLowerCase()))) continue;
+    }
+    det.pattern.lastIndex = 0;
+    let m;
+    let guard = 0;
+    while ((m = det.pattern.exec(text)) !== null && guard < 100000) {
+      guard++;
+      const captureIdx = det.captureIndex || 0;
+      const secret = captureIdx > 0 ? (m[captureIdx] || m[0]) : m[0];
+      if (!secret || secret.length < 3) { if (det.pattern.lastIndex === m.index) det.pattern.lastIndex++; continue; }
+      // requiresKeyword per-match
+      if (det.requiresKeyword) {
+        const lineStart = text.lastIndexOf('\n', m.index) + 1;
+        const lineEnd = text.indexOf('\n', m.index); const le = lineEnd === -1 ? text.length : lineEnd;
+        const lineText = text.slice(lineStart, le);
+        if (!det.keywords.some((k) => lineText.toLowerCase().includes(k.toLowerCase()))) { if (det.pattern.lastIndex === m.index) det.pattern.lastIndex++; continue; }
+      }
+      const idx = m[0].indexOf(secret);
+      const start = m.index + (idx >= 0 ? idx : 0);
+      const end = start + secret.length;
+      intervals.push({ start, end, det, secret });
+      if (det.pattern.lastIndex === m.index) det.pattern.lastIndex++;
+    }
+    det.pattern.lastIndex = 0;
+  }
+
+  // merge overlapping intervals, keep first by position
+  intervals.sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged = [];
+  for (const iv of intervals) {
+    const last = merged[merged.length - 1];
+    if (last && iv.start < last.end) {
+      if (iv.end > last.end) last.end = iv.end;
+      // keep existing det
+    } else {
+      merged.push({ ...iv });
+    }
+  }
+
+  let out = '';
+  let cursor = 0;
+  for (const iv of merged) {
+    out += text.slice(cursor, iv.start);
+    out += `[REDACTED:${iv.det.id}]`;
+    cursor = iv.end;
+  }
+  out += text.slice(cursor);
+
+  // findings via scanText (for metadata)
+  const r = scanText(text, { file });
+  return { redacted: out, findings: r.findings, count: merged.length };
+}
 
 export function severityCounts(findings) {
   const c = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };

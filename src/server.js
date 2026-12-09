@@ -2,8 +2,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { scanText } from './scanner/engine.js';
-import { DETECTORS } from './scanner/detectors.js';
+import { scanText, redactText } from './scanner/engine.js';
+import { DETECTORS, shannon } from './scanner/detectors.js';
+import { complianceFor } from './scanner/compliance.js';
 import { applyBaseline, makeBaseline } from './scanner/baseline.js';
 import { attachGraph, toJSON, toSARIF, toMarkdown } from './scanner/formats.js';
 
@@ -229,6 +230,135 @@ async function handleScan(req, res) {
   sendJson(res, 200, payload);
 }
 
+async function handleRedact(req, res) {
+  let body;
+  try { body = JSON.parse(await readBody(req)); }
+  catch { sendJson(res, 400, { error: 'invalid JSON' }); return; }
+  const text = String(body.text || '');
+  const file = body.file || '<input>';
+  const r = redactText(text, file);
+  sendJson(res, 200, { redacted: r.redacted, count: r.count, findings: r.findings.map((f) => ({ detectorId: f.detectorId, detectorName: f.detectorName, line: f.line, secret: f.secret, confidence: f.confidence })) });
+}
+
+function handleEntropy(req, res, body) {
+  // body already parsed
+  const text = String(body.text || '');
+  const lines = text.split(/\n/);
+  const out = lines.map((ln, i) => {
+    const h = ln.trim().length ? shannon(ln.trim()) : 0;
+    const level = h >= 3.5 ? 'high' : h >= 2.5 ? 'medium' : 'low';
+    return { line: i + 1, text: ln, entropy: Number(h.toFixed(3)), level };
+  });
+  const avg = out.length ? out.reduce((a, b) => a + b.entropy, 0) / out.length : 0;
+  sendJson(res, 200, { lines: out, avg: Number(avg.toFixed(3)) });
+}
+
+function handleDetectors(res) {
+  const list = DETECTORS.map((d) => ({
+    id: d.id, name: d.name, category: d.category, severity: d.severity,
+    keywords: d.keywords || [], minEntropy: d.minEntropy || 0,
+    remediation: d.remediation,
+    cwe: complianceFor(d.id).cwe,
+    owasp: complianceFor(d.id).owasp,
+    steps: complianceFor(d.id).steps,
+    requiresKeyword: !!d.requiresKeyword,
+    keywordGated: d.keywordGated !== false,
+  }));
+  sendJson(res, 200, { detectors: list, count: list.length });
+}
+
+async function handleDetectorTest(req, res) {
+  let body;
+  try { body = JSON.parse(await readBody(req)); }
+  catch { sendJson(res, 400, { error: 'invalid JSON' }); return; }
+  const name = body.name || 'custom';
+  const patternStr = String(body.pattern || '');
+  const keywords = Array.isArray(body.keywords) ? body.keywords : [];
+  const minEntropy = Number(body.minEntropy || 0);
+  const severity = body.severity || 'medium';
+  const sample = String(body.sample || '');
+  let regex;
+  try { regex = new RegExp(patternStr, 'g'); }
+  catch (e) { sendJson(res, 400, { error: 'invalid regex: ' + e.message }); return; }
+  const matches = [];
+  regex.lastIndex = 0;
+  let m, guard = 0;
+  while ((m = regex.exec(sample)) !== null && guard < 100000) {
+    guard++;
+    const secret = m[0];
+    if (secret.length < 2) { if (regex.lastIndex === m.index) regex.lastIndex++; continue; }
+    // keyword gate
+    const lineStart = sample.lastIndexOf('\n', m.index) + 1;
+    const lineEnd = sample.indexOf('\n', m.index); const le = lineEnd === -1 ? sample.length : lineEnd;
+    const lineText = sample.slice(lineStart, le);
+    if (keywords.length && !keywords.some((k) => lineText.toLowerCase().includes(String(k).toLowerCase()))) {
+      if (regex.lastIndex === m.index) regex.lastIndex++; continue;
+    }
+    const ent = shannon(secret);
+    let conf = 60;
+    const reasons = [];
+    if (keywords.length && keywords.some((k) => lineText.toLowerCase().includes(String(k).toLowerCase()))) { conf += 8; reasons.push('keyword context present'); }
+    if (minEntropy && ent >= minEntropy) { conf += 6; reasons.push(`entropy ${ent.toFixed(2)} >= ${minEntropy}`); }
+    else if (minEntropy) { conf -= 12; reasons.push(`low entropy ${ent.toFixed(2)}`); }
+    const placeholder = isPlaceholderWord(secret) || isPlaceholderWord(lineText);
+    if (placeholder) { conf -= 30; reasons.push('looks like placeholder'); }
+    conf = Math.max(0, Math.min(100, conf));
+    matches.push({ detectorName: name, severity, secret: maskSecret(secret), raw: secret, line: (sample.slice(0, m.index).match(/\n/g) || []).length + 1, column: m.index - lineStart + 1, snippet: lineText, confidence: conf, entropy: Number(ent.toFixed(3)), placeholder, reasons });
+    if (regex.lastIndex === m.index) regex.lastIndex++;
+  }
+  regex.lastIndex = 0;
+  sendJson(res, 200, { name, pattern: patternStr, matches, count: matches.length });
+}
+
+function isPlaceholderWord(v) {
+  const low = String(v).toLowerCase();
+  return ['example','sample','dummy','changeme','xxx','aaaa','0000','test','fake','placeholder','todo'].some((p) => low.includes(p));
+}
+function maskSecret(s) {
+  if (!s) return '';
+  if (s.length <= 8) return '*'.repeat(s.length);
+  return s.slice(0, 4) + '*'.repeat(Math.max(4, s.length - 8)) + s.slice(-4);
+}
+
+function handleHook(res) {
+  const bash = `#!/usr/bin/env bash
+# Warden pre-commit hook — scans staged changes for secrets
+set -euo pipefail
+if ! command -v node >/dev/null 2>&1; then
+  echo "warden: node not found; skipping" >&2
+  exit 0
+fi
+# requires warden installed globally or via npx
+TMP=$(mktemp)
+trap 'rm -f "$TMP"' EXIT
+git diff --cached --no-ext-diff -U0 > "$TMP"
+node -e "
+const fs=require('fs');
+const txt=fs.readFileSync('$TMP','utf8');
+const added=txt.split('\n').filter(l=>l.startsWith('+')&&!l.startsWith('+++')).map(l=>l.slice(1)).join('\n');
+process.stdout.write(added);
+" > "$TMP.added" 2>/dev/null || true
+# Fallback: simple grep for common secret markers
+if grep -nE '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN .*PRIVATE KEY-----)' "$TMP.added" >/dev/null 2>&1; then
+  echo "warden: potential secret detected in staged changes. Run 'warden scan' to review." >&2
+  exit 1
+fi
+exit 0
+`;
+  const powershell = `# Warden pre-commit hook (PowerShell)
+$staged = git diff --cached --no-ext-diff -U0
+$added = ($staged -split "\n") | Where-Object { $_ -like "+*" -and $_ -notlike "+++*" } | ForEach-Object { $_.Substring(1) }
+$pattern = 'AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN .*PRIVATE KEY-----'
+if (($added -join "\n") -match $pattern) {
+  Write-Host "warden: potential secret detected in staged changes." -ForegroundColor Red
+  exit 1
+}
+exit 0
+`;
+  const install = 'cp .git/hooks/pre-commit.sample .git/hooks/pre-commit 2>/dev/null; chmod +x .git/hooks/pre-commit';
+  sendJson(res, 200, { bash, powershell, install, note: 'Install into .git/hooks/pre-commit. Warden also ships a CLI: warden scan --path .' });
+}
+
 function createServer(staticRoot, port) {
   const server = http.createServer((req, res) => {
     // security headers
@@ -246,6 +376,30 @@ function createServer(staticRoot, port) {
     }
     if (url === '/api/scan' && req.method === 'POST') {
       handleScan(req, res);
+      return;
+    }
+    if (url === '/api/redact' && req.method === 'POST') {
+      handleRedact(req, res);
+      return;
+    }
+    if (url === '/api/entropy' && req.method === 'POST') {
+      readBody(req).then((raw) => {
+        let body = {};
+        try { body = JSON.parse(raw); } catch {}
+        handleEntropy(req, res, body);
+      }).catch(() => sendJson(res, 400, { error: 'bad body' }));
+      return;
+    }
+    if (url === '/api/detectors' && req.method === 'GET') {
+      handleDetectors(res);
+      return;
+    }
+    if (url === '/api/detector/test' && req.method === 'POST') {
+      handleDetectorTest(req, res);
+      return;
+    }
+    if (url === '/api/hook' && req.method === 'GET') {
+      handleHook(res);
       return;
     }
     if (req.method === 'GET') {

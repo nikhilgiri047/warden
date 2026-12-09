@@ -28,7 +28,12 @@
 <nav class="tabs glass" role="tablist" aria-label="Views">
   <button class="tab active" data-tab="scan" role="tab" aria-selected="true"><span>Scan</span></button>
   <button class="tab" data-tab="findings" role="tab" aria-selected="false"><span>Findings</span></button>
-  <button class="tab" data-tab="exposure" role="tab" aria-selected="false"><span>Exposure Graph</span></button>
+  <button class="tab" data-tab="exposure" role="tab" aria-selected="false"><span>Exposure</span></button>
+  <button class="tab" data-tab="redact" role="tab" aria-selected="false"><span>Redact</span></button>
+  <button class="tab" data-tab="entropy" role="tab" aria-selected="false"><span>Entropy</span></button>
+  <button class="tab" data-tab="lab" role="tab" aria-selected="false"><span>Detector Lab</span></button>
+  <button class="tab" data-tab="compliance" role="tab" aria-selected="false"><span>Compliance</span></button>
+  <button class="tab" data-tab="hooks" role="tab" aria-selected="false"><span>Hooks</span></button>
   <button class="tab" data-tab="report" role="tab" aria-selected="false"><span>Report</span></button>
 </nav>
 
@@ -146,6 +151,104 @@
     </div>
   </section>
 
+  <section id="tab-redact" class="panel" role="tabpanel" hidden>
+    <div class="card glass">
+      <div class="card-head"><h2>Secret Redactor</h2><button id="redactBtn" class="primary magnetic">Redact</button></div>
+      <div class="scan-grid">
+        <div>
+          <label class="hint">Input text</label>
+          <textarea id="redactInput" placeholder="Paste code containing secrets…" spellcheck="false"></textarea>
+        </div>
+        <div>
+          <label class="hint">Redacted output</label>
+          <textarea id="redactOutput" readonly placeholder="Redacted text appears here…"></textarea>
+          <div class="row">
+            <button id="copyRedacted" class="ghost magnetic">Copy redacted</button>
+            <span id="redactCount" class="hint"></span>
+          </div>
+        </div>
+      </div>
+      <div id="redactFindings" class="findings-list" style="margin-top:14px"></div>
+    </div>
+  </section>
+
+  <section id="tab-entropy" class="panel" role="tabpanel" hidden>
+    <div class="card glass">
+      <div class="card-head"><h2>Entropy Heatmap</h2><button id="entropyBtn" class="primary magnetic">Analyze</button></div>
+      <textarea id="entropyInput" placeholder="Paste code or strings to measure Shannon entropy per line…" spellcheck="false"></textarea>
+      <div id="entropyStats" class="hint" style="margin-top:8px"></div>
+      <div id="entropyBars" class="entropy-bars"></div>
+    </div>
+  </section>
+
+  <section id="tab-lab" class="panel" role="tabpanel" hidden>
+    <div class="card glass">
+      <div class="card-head"><h2>Custom Detector Lab</h2><button id="testDetectorBtn" class="primary magnetic">Test detector</button></div>
+      <div class="scan-grid">
+        <div>
+          <label class="hint">Detector name</label>
+          <input id="labName" type="text" placeholder="my-custom-secret" />
+          <label class="hint" style="margin-top:8px;display:block">Regex pattern (JS, with g flag added)</label>
+          <input id="labPattern" type="text" placeholder="AKIA[0-9A-Z]{16}" />
+          <label class="hint" style="margin-top:8px;display:block">Keywords (comma-separated, optional)</label>
+          <input id="labKeywords" type="text" placeholder="aws, secret" />
+          <label class="hint" style="margin-top:8px;display:block">Min entropy</label>
+          <input id="labMinEnt" type="number" step="0.1" value="0" />
+          <label class="hint" style="margin-top:8px;display:block">Severity</label>
+          <select id="labSev">
+            <option value="critical">critical</option>
+            <option value="high">high</option>
+            <option value="medium" selected>medium</option>
+            <option value="low">low</option>
+          </select>
+        </div>
+        <div>
+          <label class="hint">Sample text</label>
+          <textarea id="labSample" placeholder="Paste sample input to test against…" spellcheck="false"></textarea>
+          <div id="labResults" class="findings-list" style="margin-top:10px"></div>
+        </div>
+      </div>
+    </div>
+    <div class="card glass" style="margin-top:14px">
+      <div class="card-head"><h2>Built-in detectors</h2></div>
+      <div id="builtinDetectors" class="findings-list"></div>
+    </div>
+  </section>
+
+  <section id="tab-compliance" class="panel" role="tabpanel" hidden>
+    <div class="card glass">
+      <div class="card-head"><h2>Compliance & Risk Dashboard</h2><button id="refreshCompliance" class="ghost magnetic">Refresh</button></div>
+      <div id="complianceSummary" class="stats-box"></div>
+      <div class="exposure-grid" style="margin-top:14px">
+        <div class="card glass">
+          <h3 style="text-transform:none;letter-spacing:0;color:var(--text)">Top risky secrets</h3>
+          <div id="topRisky" class="findings-list"></div>
+        </div>
+        <div class="card glass">
+          <h3 style="text-transform:none;letter-spacing:0;color:var(--text)">OWASP / CWE breakdown</h3>
+          <div id="owaspBreakdown"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-hooks" class="panel" role="tabpanel" hidden>
+    <div class="card glass">
+      <div class="card-head"><h2>Pre-commit Hook Generator</h2></div>
+      <p class="hint">Install a Warden pre-commit hook to block commits containing secrets.</p>
+      <div class="row">
+        <button id="loadHook" class="primary magnetic">Load hook</button>
+        <button id="copyHookBash" class="ghost magnetic">Copy bash</button>
+        <button id="copyHookPs" class="ghost magnetic">Copy PowerShell</button>
+      </div>
+      <label class="hint" style="margin-top:10px;display:block">Bash (Linux/macOS/Git Bash)</label>
+      <pre id="hookBash" class="report-pre"></pre>
+      <label class="hint" style="margin-top:10px;display:block">PowerShell (Windows)</label>
+      <pre id="hookPs" class="report-pre"></pre>
+      <div id="hookInstall" class="hint" style="margin-top:8px"></div>
+    </div>
+  </section>
+
   <section id="tab-report" class="panel" role="tabpanel" hidden>
     <div class="card glass">
       <div class="card-head"><h2>Report</h2><button id="copyReport" class="ghost magnetic">Copy</button></div>
@@ -162,7 +265,7 @@
   <div class="modal-card glass">
     <h3>Keyboard shortcuts</h3>
     <ul>
-      <li><kbd>1</kbd>–<kbd>4</kbd> switch tabs</li>
+      <li><kbd>1</kbd>–<kbd>9</kbd> switch tabs</li>
       <li><kbd>T</kbd> toggle theme</li>
       <li><kbd>Esc</kbd> close modal</li>
       <li><kbd>Ctrl/Cmd+Enter</kbd> scan (in paste mode)</li>
