@@ -461,6 +461,12 @@
   $('#exportJson').addEventListener('click', () => { if (!lastResult) return; download('warden-report.json', JSON.stringify(lastResult, null, 2), 'application/json'); });
   $('#exportSarif').addEventListener('click', () => { if (!lastResult) return; download('warden.sarif', JSON.stringify(lastResult.sarif, null, 2), 'application/json'); });
   $('#exportMd').addEventListener('click', () => { if (!lastResult) return; download('warden-report.md', lastResult.markdown || '', 'text/markdown'); });
+  $('#exportBaseline').addEventListener('click', () => {
+    if (!lastResult) return;
+    const b = lastResult.newBaseline || { version:1, created:new Date().toISOString(), hashes:[...(new Set((lastResult.findings||[]).map((f)=>f.secretHash)))] };
+    download('warden-baseline.json', JSON.stringify(b, null, 2), 'application/json');
+    toast('Baseline downloaded');
+  });
 
   // ---- exposure graph (upgraded canvas) ----
   const canvas = $('#graphCanvas');
@@ -880,6 +886,8 @@
       renderReport(data);
       renderGraph(data.graph);
       refreshCompliance();
+      pushHistory(data);
+      if ((data.findings||[]).length === 0) confetti();
       setScanStatus(`done · ${data.findings.length} findings (${files.length} files)`);
       setStatus('ready');
       showTab('findings');
@@ -914,6 +922,60 @@
     $('#riskLabel').textContent = label;
     $('#riskArc').setAttribute('stroke', score >= 70 ? 'var(--danger)' : score >= 40 ? 'var(--warn)' : 'var(--ok)');
   };
+
+  // ---- scan history ----
+  function loadHistory() {
+    let h = [];
+    try { h = JSON.parse(localStorage.getItem('warden-history') || '[]'); } catch {}
+    const el = $('#historyList');
+    if (!h.length) { el.innerHTML = 'No scans yet.'; return; }
+    el.innerHTML = h.map((x) => `<div style="padding:6px 0;border-bottom:1px solid var(--border);font-size:12px"><strong>${escapeHtml(x.file)}</strong> · ${x.findings} findings · ${escapeHtml(x.when)}</div>`).join('');
+  }
+  function pushHistory(data) {
+    let h = [];
+    try { h = JSON.parse(localStorage.getItem('warden-history') || '[]'); } catch {}
+    h.unshift({ file: data.file || 'scan', findings: (data.findings||[]).length, when: new Date().toLocaleString() });
+    h = h.slice(0, 6);
+    localStorage.setItem('warden-history', JSON.stringify(h));
+    loadHistory();
+  }
+  $('#clearHistory').addEventListener('click', () => { localStorage.removeItem('warden-history'); loadHistory(); });
+  loadHistory();
+
+  // push history + confetti in doScan: monkeypatch not possible, so wrap by redefining? We'll hook via overriding doScan.
+  const _doScanOrig = doScan;
+  doScan = async function(payload) {
+    await _doScanOrig(payload);
+    if (lastResult) {
+      pushHistory(lastResult);
+      if ((lastResult.findings||[]).length === 0) confetti();
+    }
+  };
+
+  // ---- confetti ----
+  function confetti() {
+    if (reducedMotion) return;
+    const c = document.createElement('canvas');
+    c.style.cssText = 'position:fixed;inset:0;z-index:999;pointer-events:none';
+    c.width = innerWidth; c.height = innerHeight;
+    document.body.appendChild(c);
+    const ctx = c.getContext('2d');
+    const pieces = [];
+    for (let i = 0; i < 120; i++) pieces.push({ x: innerWidth/2, y: innerHeight/2, vx: (Math.random()-0.5)*12, vy: (Math.random()-1)*10, r: Math.random()*6+2, color: `hsl(${Math.random()*360},90%,60%)`, life: 60 + Math.random()*40 });
+    let frame = 0;
+    function step() {
+      ctx.clearRect(0,0,c.width,c.height);
+      let alive = false;
+      for (const p of pieces) {
+        p.x += p.vx; p.y += p.vy; p.vy += 0.35; p.life--;
+        if (p.life > 0) { alive = true; ctx.fillStyle = p.color; ctx.globalAlpha = Math.max(0, p.life/100); ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); }
+      }
+      ctx.globalAlpha = 1;
+      frame++;
+      if (alive && frame < 120) requestAnimationFrame(step); else c.remove();
+    }
+    requestAnimationFrame(step);
+  }
 
   // ---- init ----
   showTab('scan');

@@ -106,7 +106,11 @@
             <option value="critical">critical</option>
           </select>
         </div>
-        <div class="stats-box" id="scanStats">
+        <div id="scanHistory" class="card glass" style="margin-top:14px;padding:12px">
+      <div class="card-head"><h2>Recent scans</h2><button id="clearHistory" class="ghost">Clear</button></div>
+      <div id="historyList" class="hint">No scans yet.</div>
+    </div>
+    <div class="stats-box" id="scanStats">
           <div class="stat"><span class="k">Files</span><span class="v" id="stFiles" data-target="0">—</span></div>
           <div class="stat"><span class="k">Bytes</span><span class="v" id="stBytes" data-target="0">—</span></div>
           <div class="stat"><span class="k">Findings</span><span class="v" id="stFindings" data-target="0">—</span></div>
@@ -141,6 +145,7 @@
       <button id="exportJson" class="ghost">JSON</button>
       <button id="exportSarif" class="ghost">SARIF</button>
       <button id="exportMd" class="ghost">Markdown</button>
+      <button id="exportBaseline" class="ghost">Baseline</button>
     </div>
     <div id="findingsList" class="findings-list"></div>
   </section>
