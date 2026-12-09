@@ -1,0 +1,11 @@
+services:
+  warden:
+    build: .
+    ports:
+      - "8040:8040"
+    volumes:
+      - warden-data:/data
+    environment:
+      - WARDEN_DATA_DIR=/data
+volumes:
+  warden-data:

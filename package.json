@@ -1,0 +1,20 @@
+{
+  "name": "warden",
+  "version": "1.0.0",
+  "description": "Warden — an offline-first secret scanner with format-invariant verification and a secret exposure graph (blast radius) for triage.",
+  "type": "module",
+  "main": "src/server.js",
+  "bin": {
+    "warden": "src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/cli.js serve --port 8040",
+    "serve": "node src/cli.js serve",
+    "test": "node --test tests/*.test.js",
+    "lint": "node --check src/server.js && node --check src/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}

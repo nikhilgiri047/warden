@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warden — Offline Secret Scanner</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </span>
+    <span class="brand-name">WARDEN</span>
+    <span class="brand-sub">offline secret scanner</span>
+  </div>
+  <div class="topbar-right">
+    <span id="status" class="status">ready</span>
+    <button id="themeToggle" class="icon-btn" aria-label="Toggle theme" title="Toggle theme (T)">◐</button>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="Views">
+  <button class="tab active" data-tab="scan" role="tab" aria-selected="true">Scan</button>
+  <button class="tab" data-tab="findings" role="tab" aria-selected="false">Findings</button>
+  <button class="tab" data-tab="exposure" role="tab" aria-selected="false">Exposure Graph</button>
+  <button class="tab" data-tab="report" role="tab" aria-selected="false">Report</button>
+</nav>
+
+<main id="main">
+  <!-- SCAN TAB -->
+  <section id="tab-scan" class="panel active" role="tabpanel">
+    <div class="scan-grid">
+      <div class="card input-card">
+        <div class="card-head">
+          <h2>Input</h2>
+          <div class="mode-switch" role="tablist" aria-label="Input mode">
+            <button class="mode active" data-mode="text">Paste</button>
+            <button class="mode" data-mode="file">File</button>
+            <button class="mode" data-mode="path">Path</button>
+            <button class="mode" data-mode="git">Git</button>
+          </div>
+        </div>
+        <div id="mode-text" class="mode-pane active">
+          <label class="sr-only" for="textInput">Text to scan</label>
+          <textarea id="textInput" placeholder="Paste code, config, or a secret-bearing snippet here…" spellcheck="false"></textarea>
+          <div class="row">
+            <input id="fileName" type="text" placeholder="filename (optional)" />
+            <button id="scanTextBtn" class="primary">Scan text</button>
+          </div>
+        </div>
+        <div id="mode-file" class="mode-pane">
+          <div class="dropzone" id="dropzone">
+            <p>Drop a file here or <label class="link" for="fileInput">browse</label></p>
+            <input id="fileInput" type="file" hidden>
+          </div>
+          <div id="fileInfo" class="file-info"></div>
+        </div>
+        <div id="mode-path" class="mode-pane">
+          <div class="row">
+            <input id="pathInput" type="text" placeholder="/path/to/repo or file" />
+            <button id="scanPathBtn" class="primary">Scan path</button>
+          </div>
+          <p class="hint">Server-side path scan. Skips binaries and node_modules/.git.</p>
+        </div>
+        <div id="mode-git" class="mode-pane">
+          <div class="row">
+            <input id="gitInput" type="text" placeholder="/path/to/git/repo" />
+            <button id="scanGitBtn" class="primary">Scan git history</button>
+          </div>
+          <p class="hint">Scans working tree plus added lines from git log -p.</p>
+        </div>
+      </div>
+
+      <div class="card options-card">
+        <div class="card-head"><h2>Options</h2></div>
+        <label class="opt"><input type="checkbox" id="optBaseline"> Apply baseline (paste below)</label>
+        <textarea id="baselineInput" class="small" placeholder='{"hashes":[...]}'></textarea>
+        <label class="opt"><input type="checkbox" id="optIncludeKnown"> Include known (baselined) findings</label>
+        <div class="filters">
+          <span class="label">Min confidence</span>
+          <input id="minConf" type="range" min="0" max="100" value="0">
+          <span id="minConfVal">0</span>
+        </div>
+        <div class="filters">
+          <span class="label">Severity floor</span>
+          <select id="sevFloor">
+            <option value="info">info</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+            <option value="critical">critical</option>
+          </select>
+        </div>
+        <div class="stats-box" id="scanStats">
+          <div><span class="k">Files</span><span class="v" id="stFiles">—</span></div>
+          <div><span class="k">Bytes</span><span class="v" id="stBytes">—</span></div>
+          <div><span class="k">Findings</span><span class="v" id="stFindings">—</span></div>
+          <div><span class="k">Distinct secrets</span><span class="v" id="stDistinct">—</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card progress-card">
+      <div class="scan-beam" id="scanBeam" aria-hidden="true"><div class="beam"></div></div>
+      <div id="scanStatus" class="scan-status">idle</div>
+    </div>
+  </section>
+
+  <!-- FINDINGS TAB -->
+  <section id="tab-findings" class="panel" role="tabpanel" hidden>
+    <div class="findings-toolbar">
+      <input id="searchFindings" type="search" placeholder="Search findings…" />
+      <div class="chips" id="sevChips">
+        <button class="chip active" data-sev="all">All</button>
+        <button class="chip" data-sev="critical">Critical</button>
+        <button class="chip" data-sev="high">High</button>
+        <button class="chip" data-sev="medium">Medium</button>
+        <button class="chip" data-sev="low">Low</button>
+      </div>
+      <button id="exportJson" class="ghost">JSON</button>
+      <button id="exportSarif" class="ghost">SARIF</button>
+      <button id="exportMd" class="ghost">Markdown</button>
+    </div>
+    <div id="findingsList" class="findings-list"></div>
+  </section>
+
+  <!-- EXPOSURE TAB -->
+  <section id="tab-exposure" class="panel" role="tabpanel" hidden>
+    <div class="exposure-grid">
+      <div class="card graph-card">
+        <canvas id="graphCanvas" width="800" height="560"></canvas>
+        <div class="graph-legend">
+          <span class="lg secret">secret</span>
+          <span class="lg file">file</span>
+          <span class="lg wide">wide blast</span>
+        </div>
+      </div>
+      <div class="card detail-card" id="nodeDetail">
+        <h3>Select a node</h3>
+        <p class="hint">Click a secret or file node to see blast radius and occurrences.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- REPORT TAB -->
+  <section id="tab-report" class="panel" role="tabpanel" hidden>
+    <div class="card">
+      <div class="card-head"><h2>Report</h2><button id="copyReport" class="ghost">Copy</button></div>
+      <pre id="reportText" class="report-pre"></pre>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>Warden · offline · no network calls · <kbd>?</kbd> shortcuts</span>
+</footer>
+
+<!-- shortcuts modal -->
+<div id="shortcuts" class="modal" hidden>
+  <div class="modal-card">
+    <h3>Keyboard shortcuts</h3>
+    <ul>
+      <li><kbd>1</kbd>–<kbd>4</kbd> switch tabs</li>
+      <li><kbd>T</kbd> toggle theme</li>
+      <li><kbd>Esc</kbd> close modal</li>
+      <li><kbd>Ctrl/Cmd+Enter</kbd> scan (in paste mode)</li>
+    </ul>
+    <button id="closeShortcuts" class="primary">Close</button>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
