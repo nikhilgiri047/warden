@@ -41,6 +41,11 @@
   <section id="tab-scan" class="panel active" role="tabpanel">
     <div class="scan-grid">
       <div class="card glass tilt input-card">
+    <div class="row" style="margin-bottom:10px">
+      <label class="opt" style="margin:0"><input type="checkbox" id="liveScan"> Live scan (auto on type)</label>
+      <button id="scanMultiBtn" class="ghost magnetic" title="Scan multiple files">Multi-file</button>
+      <input id="multiInput" type="file" multiple hidden>
+    </div>
         <div class="card-head">
           <h2>Input</h2>
           <div class="mode-switch glass" role="tablist" aria-label="Input mode">
@@ -120,6 +125,12 @@
   <section id="tab-findings" class="panel" role="tabpanel" hidden>
     <div class="findings-toolbar glass">
       <input id="searchFindings" type="search" placeholder="Search findings…" />
+      <select id="sortFindings" title="Sort">
+        <option value="sev">Severity</option>
+        <option value="conf">Confidence</option>
+        <option value="file">File</option>
+        <option value="line">Line</option>
+      </select>
       <div class="chips" id="sevChips">
         <button class="chip active" data-sev="all">All</button>
         <button class="chip" data-sev="critical">Critical</button>
@@ -218,6 +229,17 @@
   <section id="tab-compliance" class="panel" role="tabpanel" hidden>
     <div class="card glass">
       <div class="card-head"><h2>Compliance & Risk Dashboard</h2><button id="refreshCompliance" class="ghost magnetic">Refresh</button></div>
+      <div style="display:flex;align-items:center;gap:18px;margin-bottom:14px;flex-wrap:wrap">
+        <svg id="riskGauge" width="120" height="120" viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="10" />
+          <circle id="riskArc" cx="60" cy="60" r="50" fill="none" stroke="var(--accent)" stroke-width="10" stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314" transform="rotate(-90 60 60)" style="transition:stroke-dashoffset 1s var(--ease-spring)" />
+          <text id="riskScore" x="60" y="66" text-anchor="middle" font-size="22" font-weight="900" fill="var(--text)">0</text>
+        </svg>
+        <div>
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)">Risk score</div>
+          <div id="riskLabel" style="font-size:14px;font-weight:700">No scan yet</div>
+        </div>
+      </div>
       <div id="complianceSummary" class="stats-box"></div>
       <div class="exposure-grid" style="margin-top:14px">
         <div class="card glass">
@@ -260,6 +282,25 @@
 <footer class="foot glass">
   <span>Warden · offline · no network calls · <kbd>?</kbd> shortcuts</span>
 </footer>
+
+<div id="cmdPalette" class="modal" hidden>
+  <div class="modal-card glass" style="max-width:560px">
+    <input id="cmdInput" type="text" placeholder="Type a command or tab name…" />
+    <div id="cmdList" style="max-height:320px;overflow:auto;margin-top:12px"></div>
+  </div>
+</div>
+
+<div id="remediationModal" class="modal" hidden>
+  <div class="modal-card glass" style="max-width:520px">
+    <h3 id="remedTitle">Remediation</h3>
+    <div id="remedSteps"></div>
+    <div class="row" style="margin-top:14px">
+      <button id="closeRemed" class="primary magnetic">Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="toastContainer" style="position:fixed;bottom:20px;right:20px;z-index:200;display:flex;flex-direction:column;gap:8px;pointer-events:none"></div>
 
 <div id="shortcuts" class="modal" hidden>
   <div class="modal-card glass">

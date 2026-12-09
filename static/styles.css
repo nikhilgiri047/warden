@@ -352,6 +352,11 @@ textarea:focus, input:focus, select:focus {
 .owasp-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .owasp-row .bar { height: 6px; background: var(--accent); border-radius: 3px; margin-top: 4px; transition: width .6s var(--ease-spring); }
 
+.toast { pointer-events:auto; background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 10px 16px; border-radius: 12px; backdrop-filter: blur(12px); box-shadow: var(--shadow); font-size: 13px; animation: fadeUp var(--dur) var(--ease); max-width: 320px; }
+.cmd-item { padding: 10px 12px; border-radius: 8px; cursor: pointer; font-size: 13px; transition: background var(--dur) var(--ease); }
+.cmd-item:hover, .cmd-item.active { background: rgba(255,122,26,.12); }
+.cmd-item .hint { font-size: 11px; }
+
 /* narrow */
 @media (max-width: 480px) {
   .topbar { padding: 10px 14px; }

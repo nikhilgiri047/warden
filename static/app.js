@@ -35,7 +35,7 @@
 
   // ---- state ----
   let lastResult = null;
-  const state = { minConf: 0, sevFloor: 'info', sevFilter: 'all', search: '' };
+  const state = { minConf: 0, sevFloor: 'info', sevFilter: 'all', search: '', sort: 'sev' };
 
   function sevRank(s) { return { critical:4, high:3, medium:2, low:1, info:0 }[s] ?? 0; }
   const SEV_FLOOR_RANK = { info:0, low:1, medium:2, high:3, critical:4 };
@@ -349,6 +349,7 @@
   });
   $('#sevFloor').addEventListener('change', (e) => { state.sevFloor = e.target.value; renderFindings(); });
   $('#searchFindings').addEventListener('input', (e) => { state.search = e.target.value.toLowerCase(); renderFindings(); });
+  $('#sortFindings').addEventListener('change', (e) => { state.sort = e.target.value; renderFindings(); });
   $$('#sevChips .chip').forEach((c) => c.addEventListener('click', () => {
     $$('#sevChips .chip').forEach((x) => x.classList.remove('active'));
     c.classList.add('active');
@@ -358,7 +359,7 @@
 
   function filteredFindings() {
     if (!lastResult) return [];
-    return lastResult.findings.filter((f) => {
+    const items = lastResult.findings.filter((f) => {
       if (f.confidence < state.minConf) return false;
       if (sevRank(f.severity) < SEV_FLOOR_RANK[state.sevFloor]) return false;
       if (state.sevFilter !== 'all' && f.severity !== state.sevFilter) return false;
@@ -368,6 +369,14 @@
       }
       return true;
     });
+    const sort = state.sort;
+    items.sort((a, b) => {
+      if (sort === 'conf') return b.confidence - a.confidence;
+      if (sort === 'file') return a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line;
+      if (sort === 'line') return a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line;
+      return (sevRank(b.severity) - sevRank(a.severity)) || (b.confidence - a.confidence) || (a.line - b.line);
+    });
+    return items;
   }
 
   function renderFindings() {
@@ -377,6 +386,9 @@
     if (items.length === 0) { list.innerHTML = '<div class="empty">No findings match the current filters.</div>'; return; }
     list.innerHTML = items.map((f, i) => findingHtml(f, i)).join('');
     enableTilt();
+    list.querySelectorAll('.fix-btn').forEach((btn) => {
+      btn.addEventListener('click', () => openRemediation(btn.getAttribute('data-id')));
+    });
     // mouse tracking for glow
     list.querySelectorAll('.finding').forEach((el) => {
       el.addEventListener('mousemove', (e) => {
@@ -406,6 +418,7 @@
       <div class="finding-secret">${hlSnippet}</div>
       <ul class="finding-reasons">${reasons}</ul>
       <div class="remediation">${escapeHtml(f.remediation || '')}</div>
+      <div class="row" style="margin-top:8px"><button class="ghost fix-btn" data-id="${f.id}">Fix wizard</button></div>
     </article>`;
   }
   // animate conf bars after render
@@ -759,8 +772,148 @@
   $('#copyHookBash').addEventListener('click', () => navigator.clipboard?.writeText($('#hookBash').textContent).catch(() => {}));
   $('#copyHookPs').addEventListener('click', () => navigator.clipboard?.writeText($('#hookPs').textContent).catch(() => {}));
 
-  // refresh compliance when scan completes: hook into doScan by overriding? Instead call in doScan after render.
-  const _origDoScan = doScan;
+  // ---- toast ----
+  function toast(msg) {
+    const c = $('#toastContainer');
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = msg;
+    c.appendChild(t);
+    setTimeout(() => { t.style.opacity = '0'; t.style.transform = 'translateY(8px)'; setTimeout(() => t.remove(), 300); }, 2200);
+  }
+
+  // ---- remediation wizard ----
+  function openRemediation(id) {
+    const f = (lastResult?.findings || []).find((x) => x.id === id);
+    if (!f) return;
+    $('#remedTitle').textContent = `Remediate: ${f.detectorName}`;
+    const steps = f.remediationSteps || [];
+    $('#remedSteps').innerHTML = `
+      <p class="hint">Secret: ${escapeHtml(f.secret)} · ${escapeHtml(f.file)}:${f.line}</p>
+      <p class="hint">CWE ${escapeHtml(f.cwe || '')} · ${escapeHtml(f.owasp || '')}</p>
+      <ol>${steps.map((s, i) => `<li style="margin:8px 0"><label class="opt"><input type="checkbox" class="remed-check" data-i="${i}"> ${escapeHtml(s)}</label></li>`).join('')}</ol>
+      <div class="hint" id="remedProgress">0/${steps.length} complete</div>
+    `;
+    const checks = $$('#remedSteps .remed-check');
+    function updateProg() {
+      const done = checks.filter((c) => c.checked).length;
+      $('#remedProgress').textContent = `${done}/${steps.length} complete`;
+      if (done === steps.length && steps.length) toast('All remediation steps complete');
+    }
+    checks.forEach((c) => c.addEventListener('change', updateProg));
+    $('#remediationModal').hidden = false;
+  }
+  $('#closeRemed').addEventListener('click', () => { $('#remediationModal').hidden = true; });
+  $('#remediationModal').addEventListener('click', (e) => { if (e.target === $('#remediationModal')) $('#remediationModal').hidden = true; });
+
+  // ---- command palette ----
+  const cmdActions = [
+    { label: 'Go to Scan', hint: 'tab', run: () => showTab('scan') },
+    { label: 'Go to Findings', hint: 'tab', run: () => showTab('findings') },
+    { label: 'Go to Exposure Graph', hint: 'tab', run: () => showTab('exposure') },
+    { label: 'Go to Redact', hint: 'tab', run: () => showTab('redact') },
+    { label: 'Go to Entropy', hint: 'tab', run: () => showTab('entropy') },
+    { label: 'Go to Detector Lab', hint: 'tab', run: () => showTab('lab') },
+    { label: 'Go to Compliance', hint: 'tab', run: () => showTab('compliance') },
+    { label: 'Go to Hooks', hint: 'tab', run: () => showTab('hooks') },
+    { label: 'Go to Report', hint: 'tab', run: () => showTab('report') },
+    { label: 'Toggle theme', hint: 'action', run: () => $('#themeToggle').click() },
+    { label: 'Scan text', hint: 'action', run: () => $('#scanTextBtn').click() },
+    { label: 'Show shortcuts', hint: 'action', run: () => $('#shortcuts').hidden = false },
+    { label: 'Copy report', hint: 'action', run: () => $('#copyReport').click() },
+  ];
+  function renderCmdList(q) {
+    const ql = (q || '').toLowerCase();
+    const filtered = cmdActions.filter((a) => a.label.toLowerCase().includes(ql));
+    const el = $('#cmdList');
+    el.innerHTML = filtered.map((a, i) => `<div class="cmd-item ${i === 0 ? 'active' : ''}" data-i="${i}"><div>${escapeHtml(a.label)}</div><div class="hint">${escapeHtml(a.hint)}</div></div>`).join('');
+    el.querySelectorAll('.cmd-item').forEach((item, idx) => {
+      item.addEventListener('click', () => { filtered[idx].run(); $('#cmdPalette').hidden = true; });
+    });
+  }
+  $('#cmdInput').addEventListener('input', (e) => renderCmdList(e.target.value));
+  $('#cmdPalette').addEventListener('click', (e) => { if (e.target === $('#cmdPalette')) $('#cmdPalette').hidden = true; });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      $('#cmdPalette').hidden = false;
+      $('#cmdInput').value = '';
+      renderCmdList('');
+      setTimeout(() => $('#cmdInput').focus(), 10);
+      return;
+    }
+    if (e.key === 'Escape' && !$('#cmdPalette').hidden) { $('#cmdPalette').hidden = true; return; }
+  });
+
+  // ---- live scan ----
+  let liveTimer = null;
+  $('#liveScan').addEventListener('change', (e) => {
+    if (e.target.checked) toast('Live scan enabled');
+  });
+  $('#textInput').addEventListener('input', () => {
+    if (!$('#liveScan').checked) return;
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => {
+      const text = $('#textInput').value;
+      if (text.trim().length > 20) $('#scanTextBtn').click();
+    }, 700);
+  });
+
+  // ---- multi-file ----
+  $('#scanMultiBtn').addEventListener('click', () => $('#multiInput').click());
+  $('#multiInput').addEventListener('change', async () => {
+    const files = [...$('#multiInput').files];
+    if (!files.length) return;
+    setStatus('scanning', 'busy');
+    const arr = [];
+    for (const f of files) {
+      const content = await f.text();
+      const b64 = btoa(unescape(encodeURIComponent(content)));
+      arr.push({ name: f.name, contentBase64: b64 });
+    }
+    try {
+      const res = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: 'files', files: arr }) });
+      const data = await res.json();
+      lastResult = data;
+      renderStats(data);
+      renderFindings();
+      renderReport(data);
+      renderGraph(data.graph);
+      refreshCompliance();
+      setScanStatus(`done · ${data.findings.length} findings (${files.length} files)`);
+      setStatus('ready');
+      showTab('findings');
+      toast(`Scanned ${files.length} files`);
+    } catch (e) { setStatus('error', 'err'); }
+    $('#multiInput').value = '';
+  });
+
+  // ---- risk gauge update (patch refreshCompliance) ----
+  const _origRefresh = refreshCompliance;
+  refreshCompliance = async function() {
+    await _origRefresh();
+    if (!lastResult) {
+      $('#riskArc').setAttribute('stroke-dashoffset', '314');
+      $('#riskScore').textContent = '0';
+      $('#riskLabel').textContent = 'No scan yet';
+      return;
+    }
+    const findings = lastResult.findings || [];
+    const crit = findings.filter((f) => f.severity === 'critical').length;
+    const high = findings.filter((f) => f.severity === 'high').length;
+    const med = findings.filter((f) => f.severity === 'medium').length;
+    const low = findings.filter((f) => f.severity === 'low').length;
+    const distinct = lastResult.graph?.summary?.distinctSecrets ?? 0;
+    let score = Math.min(100, crit * 25 + high * 12 + med * 5 + low * 2 + distinct * 4);
+    const avgRisk = lastResult.graph?.summary?.avgRisk ?? score;
+    score = Math.round((score + avgRisk) / 2);
+    const offset = 314 - (score / 100) * 314;
+    $('#riskArc').setAttribute('stroke-dashoffset', offset.toFixed(1));
+    $('#riskScore').textContent = score;
+    const label = score >= 70 ? 'High risk' : score >= 40 ? 'Moderate risk' : score > 0 ? 'Low risk' : 'Clean';
+    $('#riskLabel').textContent = label;
+    $('#riskArc').setAttribute('stroke', score >= 70 ? 'var(--danger)' : score >= 40 ? 'var(--warn)' : 'var(--ok)');
+  };
 
   // ---- init ----
   showTab('scan');

@@ -129,6 +129,23 @@ async function handleScan(req, res) {
     const r = scanText(text, { file: name });
     allFindings.push(...r.findings);
     scannedFiles = 1; scannedBytes = text.length;
+  } else if (source === 'files') {
+    const arr = Array.isArray(body.files) ? body.files : [];
+    if (arr.length === 0) { sendJson(res, 400, { error: 'files required' }); return; }
+    for (const it of arr) {
+      const name = it.name || 'uploaded';
+      let text = '';
+      if (it.contentBase64) {
+        try { text = Buffer.from(it.contentBase64, 'base64').toString('utf8'); }
+        catch { continue; }
+      } else {
+        text = String(it.content || '');
+      }
+      const r = scanText(text, { file: name });
+      allFindings.push(...r.findings);
+      scannedFiles++;
+      scannedBytes += text.length;
+    }
   } else if (source === 'path') {
     const p = body.path;
     if (!p || typeof p !== 'string') { sendJson(res, 400, { error: 'path required' }); return; }
