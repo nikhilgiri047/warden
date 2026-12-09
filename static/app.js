@@ -2,6 +2,7 @@
   'use strict';
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // ---- theme ----
   const root = document.documentElement;
@@ -34,19 +35,215 @@
   let lastResult = null;
   const state = { minConf: 0, sevFloor: 'info', sevFilter: 'all', search: '' };
 
-  // ---- helpers ----
   function sevRank(s) { return { critical:4, high:3, medium:2, low:1, info:0 }[s] ?? 0; }
   const SEV_FLOOR_RANK = { info:0, low:1, medium:2, high:3, critical:4 };
-
   function setStatus(text, cls) {
     const el = $('#status'); el.textContent = text; el.className = 'status' + (cls ? ' ' + cls : '');
   }
-  function setScanStatus(text) {
-    $('#scanStatus').textContent = text;
+  function setScanStatus(text) { $('#scanStatus').textContent = text; }
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+
+  // ---- background particle field ----
+  const bgCanvas = $('#bgCanvas');
+  const bgCtx = bgCanvas.getContext('2d');
+  let bgW = 0, bgH = 0;
+  const particles = [];
+  const PARTICLE_COUNT = 90;
+  function resizeBg() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    bgW = window.innerWidth; bgH = window.innerHeight;
+    bgCanvas.width = bgW * dpr; bgCanvas.height = bgH * dpr;
+    bgCanvas.style.width = bgW + 'px'; bgCanvas.style.height = bgH + 'px';
+    bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function initParticles() {
+    particles.length = 0;
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      particles.push({
+        x: Math.random() * bgW, y: Math.random() * bgH,
+        vx: (Math.random() - 0.5) * 0.3, vy: (Math.random() - 0.5) * 0.3,
+        r: Math.random() * 1.6 + 0.4,
+        hue: Math.random() < 0.5 ? 25 : 340,
+        a: Math.random() * 0.5 + 0.2,
+      });
+    }
+  }
+  let mouse = { x: -9999, y: -9999 };
+  window.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
+  window.addEventListener('resize', () => { resizeBg(); initParticles(); });
+  resizeBg(); initParticles();
+
+  function stepParticles() {
+    for (const p of particles) {
+      // mouse repulsion
+      const dx = p.x - mouse.x, dy = p.y - mouse.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 140 && d > 0) {
+        const f = (140 - d) / 140 * 0.6;
+        p.vx += (dx / d) * f;
+        p.vy += (dy / d) * f;
+      }
+      p.vx *= 0.96; p.vy *= 0.96;
+      // gentle drift
+      p.vx += (Math.random() - 0.5) * 0.02;
+      p.vy += (Math.random() - 0.5) * 0.02;
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < 0) p.x = bgW; if (p.x > bgW) p.x = 0;
+      if (p.y < 0) p.y = bgH; if (p.y > bgH) p.y = 0;
+    }
+  }
+  function drawParticles() {
+    bgCtx.clearRect(0, 0, bgW, bgH);
+    // connections
+    for (let i = 0; i < particles.length; i++) {
+      for (let j = i + 1; j < particles.length; j++) {
+        const a = particles[i], b = particles[j];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (d < 110) {
+          bgCtx.strokeStyle = `rgba(255,122,26,${(1 - d/110) * 0.18})`;
+          bgCtx.lineWidth = 0.6;
+          bgCtx.beginPath();
+          bgCtx.moveTo(a.x, a.y);
+          bgCtx.lineTo(b.x, b.y);
+          bgCtx.stroke();
+        }
+      }
+    }
+    // dots
+    for (const p of particles) {
+      bgCtx.fillStyle = `hsla(${p.hue}, 90%, 60%, ${p.a})`;
+      bgCtx.shadowColor = `hsla(${p.hue}, 90%, 60%, .6)`;
+      bgCtx.shadowBlur = 8;
+      bgCtx.beginPath();
+      bgCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      bgCtx.fill();
+      bgCtx.shadowBlur = 0;
+    }
+  }
+  function bgLoop() {
+    if (reducedMotion) return;
+    stepParticles();
+    drawParticles();
+    requestAnimationFrame(bgLoop);
+  }
+  if (!reducedMotion) bgLoop();
+  else { initParticles(); drawParticles(); }
+
+  // ---- cursor glow ----
+  const cursorGlow = $('#cursorGlow');
+  if (!reducedMotion && window.matchMedia('(pointer:fine)').matches) {
+    window.addEventListener('mousemove', (e) => {
+      cursorGlow.style.left = e.clientX + 'px';
+      cursorGlow.style.top = e.clientY + 'px';
+    });
+    window.addEventListener('mouseleave', () => { cursorGlow.style.opacity = '0'; });
+    window.addEventListener('mouseenter', () => { cursorGlow.style.opacity = '1'; });
+  } else {
+    cursorGlow.style.display = 'none';
   }
 
-  function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  // ---- 3D tilt on cards ----
+  function enableTilt() {
+    if (reducedMotion) return;
+    $$('.tilt').forEach((card) => {
+      card.addEventListener('mousemove', (e) => {
+        const rect = card.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / rect.width - 0.5;
+        const y = (e.clientY - rect.top) / rect.height - 0.5;
+        card.style.transform = `perspective(900px) rotateX(${(-y * 6).toFixed(2)}deg) rotateY(${(x * 8).toFixed(2)}deg) translateZ(4px)`;
+        card.style.setProperty('--mx', ((x + 0.5) * 100).toFixed(1) + '%');
+        card.style.setProperty('--my', ((y + 0.5) * 100).toFixed(1) + '%');
+      });
+      card.addEventListener('mouseleave', () => { card.style.transform = ''; });
+    });
+  }
+  enableTilt();
+
+  // ---- magnetic buttons ----
+  function enableMagnetic() {
+    if (reducedMotion) return;
+    $$('.magnetic').forEach((btn) => {
+      btn.addEventListener('mousemove', (e) => {
+        const rect = btn.getBoundingClientRect();
+        const x = e.clientX - rect.left - rect.width / 2;
+        const y = e.clientY - rect.top - rect.height / 2;
+        btn.style.transform = `translate(${(x * 0.25).toFixed(1)}px, ${(y * 0.25).toFixed(1)}px)`;
+      });
+      btn.addEventListener('mouseleave', () => { btn.style.transform = ''; });
+    });
+  }
+  enableMagnetic();
+
+  // ---- radar canvas ----
+  const radarCanvas = $('#radarCanvas');
+  const radarCtx = radarCanvas ? radarCanvas.getContext('2d') : null;
+  let radarAngle = 0;
+  let radarPulse = 0;
+  function drawRadar() {
+    if (!radarCtx) return;
+    const w = radarCanvas.width, h = radarCanvas.height;
+    const cx = w / 2, cy = h / 2, r = Math.min(w, h) / 2 - 4;
+    radarCtx.clearRect(0, 0, w, h);
+    // rings
+    for (let i = 1; i <= 3; i++) {
+      radarCtx.strokeStyle = `rgba(61,214,163,${0.15 + (i === 3 ? 0.1 : 0)})`;
+      radarCtx.lineWidth = 1;
+      radarCtx.beginPath();
+      radarCtx.arc(cx, cy, r * (i / 3), 0, Math.PI * 2);
+      radarCtx.stroke();
+    }
+    // cross
+    radarCtx.strokeStyle = 'rgba(61,214,163,0.15)';
+    radarCtx.beginPath();
+    radarCtx.moveTo(cx - r, cy); radarCtx.lineTo(cx + r, cy);
+    radarCtx.moveTo(cx, cy - r); radarCtx.lineTo(cx, cy + r);
+    radarCtx.stroke();
+    // sweep
+    radarCtx.save();
+    radarCtx.translate(cx, cy);
+    radarCtx.rotate(radarAngle);
+    const grad = radarCtx.createLinearGradient(0, 0, r, 0);
+    grad.addColorStop(0, 'rgba(61,214,163,0.6)');
+    grad.addColorStop(1, 'rgba(61,214,163,0)');
+    radarCtx.fillStyle = grad;
+    radarCtx.beginPath();
+    radarCtx.moveTo(0, 0);
+    radarCtx.arc(0, 0, r, -0.3, 0);
+    radarCtx.closePath();
+    radarCtx.fill();
+    radarCtx.restore();
+    // blips
+    if (radarPulse > 0) {
+      radarCtx.fillStyle = `rgba(255,122,26,${radarPulse})`;
+      radarCtx.shadowColor = '#ff7a1a';
+      radarCtx.shadowBlur = 10;
+      radarCtx.beginPath();
+      radarCtx.arc(cx + Math.cos(radarAngle) * r * 0.6, cy + Math.sin(radarAngle) * r * 0.6, 3, 0, Math.PI * 2);
+      radarCtx.fill();
+      radarCtx.shadowBlur = 0;
+      radarPulse -= 0.02;
+    }
+    if (!reducedMotion) {
+      radarAngle += 0.04;
+      requestAnimationFrame(drawRadar);
+    }
+  }
+  drawRadar();
+
+  // ---- kinetic counter ----
+  function animateCounter(el, target) {
+    if (reducedMotion) { el.textContent = target.toLocaleString(); return; }
+    const start = performance.now();
+    const from = 0;
+    const dur = 900;
+    function tick(now) {
+      const t = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(from + (target - from) * eased);
+      el.textContent = val.toLocaleString();
+      if (t < 1) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
   }
 
   // ---- scan ----
@@ -55,6 +252,7 @@
     beam.classList.add('scanning');
     setScanStatus('scanning…');
     setStatus('scanning', 'busy');
+    radarPulse = 1;
     try {
       const res = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -66,7 +264,6 @@
       renderGraph(data.graph);
       setScanStatus(`done · ${data.findings.length} findings`);
       setStatus('ready');
-      // switch to findings
       showTab('findings');
     } catch (e) {
       setScanStatus('error: ' + e.message);
@@ -77,18 +274,21 @@
   }
 
   function renderStats(data) {
-    $('#stFiles').textContent = data.stats.scannedFiles ?? '—';
-    $('#stBytes').textContent = (data.stats.scannedBytes ?? 0).toLocaleString();
-    $('#stFindings').textContent = data.findings.length;
-    $('#stDistinct').textContent = data.graph?.summary?.distinctSecrets ?? '—';
+    const files = data.stats.scannedFiles ?? 0;
+    const bytes = data.stats.scannedBytes ?? 0;
+    const findings = data.findings.length;
+    const distinct = data.graph?.summary?.distinctSecrets ?? 0;
+    animateCounter($('#stFiles'), files);
+    animateCounter($('#stBytes'), bytes);
+    animateCounter($('#stFindings'), findings);
+    animateCounter($('#stDistinct'), distinct);
   }
 
   // ---- scan text ----
   $('#scanTextBtn').addEventListener('click', () => {
     const text = $('#textInput').value;
     const file = $('#fileName').value.trim() || '<paste>';
-    const payload = buildPayload('text', { text, file });
-    doScan(payload);
+    doScan(buildPayload('text', { text, file }));
   });
   $('#textInput').addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); $('#scanTextBtn').click(); }
@@ -112,8 +312,7 @@
       const content = reader.result;
       const b64 = btoa(unescape(encodeURIComponent(content)));
       $('#fileInfo').textContent = `${f.name} · ${f.size.toLocaleString()} bytes`;
-      const payload = buildPayload('file', { name: f.name, contentBase64: b64 });
-      doScan(payload);
+      doScan(buildPayload('file', { name: f.name, contentBase64: b64 }));
     };
     reader.readAsText(f);
   }
@@ -173,28 +372,30 @@
     if (!lastResult) { list.innerHTML = '<div class="empty">No scan yet. Run a scan to see findings.</div>'; return; }
     const items = filteredFindings();
     if (items.length === 0) { list.innerHTML = '<div class="empty">No findings match the current filters.</div>'; return; }
-    list.innerHTML = items.map((f) => findingHtml(f)).join('');
-    // attach expand handlers
+    list.innerHTML = items.map((f, i) => findingHtml(f, i)).join('');
+    enableTilt();
+    // mouse tracking for glow
     list.querySelectorAll('.finding').forEach((el) => {
-      el.addEventListener('click', (e) => {
-        if (e.target.closest('button,a')) return;
-        el.classList.toggle('expanded');
+      el.addEventListener('mousemove', (e) => {
+        const rect = el.getBoundingClientRect();
+        el.style.setProperty('--mx', ((e.clientX - rect.left) / rect.width * 100).toFixed(1) + '%');
+        el.style.setProperty('--my', ((e.clientY - rect.top) / rect.height * 100).toFixed(1) + '%');
       });
     });
   }
 
-  function findingHtml(f) {
+  function findingHtml(f, i) {
     const hlSnippet = highlightSecret(f.snippet, f.secret);
     const reasons = f.reasons.map((r) => `<li>${escapeHtml(r)}</li>`).join('');
     return `
-    <article class="finding sev-${f.severity}">
+    <article class="finding sev-${f.severity}" style="animation-delay:${i * 60}ms">
       <div class="finding-head">
         <span class="sev-badge ${f.severity}">${f.severity}</span>
         <span class="det-name">${escapeHtml(f.detectorName)}</span>
         <span class="verified ${f.verified?.status || 'unknown'}">${f.verified?.status || 'unknown'}</span>
         ${f.placeholder ? '<span class="placeholder-tag">placeholder?</span>' : ''}
         <span class="conf-meter">
-          <span class="conf-bar"><span class="conf-fill" style="width:${f.confidence}%"></span></span>
+          <span class="conf-bar"><span class="conf-fill" style="width:0%" data-w="${f.confidence}"></span></span>
           ${f.confidence}
         </span>
       </div>
@@ -204,9 +405,19 @@
       <div class="remediation">${escapeHtml(f.remediation || '')}</div>
     </article>`;
   }
+  // animate conf bars after render
+  const _origRenderFindings = renderFindings;
+  // patch: after innerHTML set, animate bars
+  const observer = new MutationObserver(() => {
+    document.querySelectorAll('.conf-fill[data-w]').forEach((el) => {
+      const w = el.getAttribute('data-w');
+      requestAnimationFrame(() => { el.style.width = w + '%'; });
+      el.removeAttribute('data-w');
+    });
+  });
+  observer.observe($('#findingsList'), { childList: true });
 
   function highlightSecret(snippet, masked) {
-    // highlight the masked secret substring if present
     const idx = snippet.indexOf(masked.slice(0, 6));
     if (idx === -1 || masked.length < 6) return escapeHtml(snippet);
     const before = snippet.slice(0, idx);
@@ -231,59 +442,41 @@
     a.href = url; a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  $('#exportJson').addEventListener('click', () => {
-    if (!lastResult) return;
-    download('warden-report.json', JSON.stringify(lastResult, null, 2), 'application/json');
-  });
-  $('#exportSarif').addEventListener('click', () => {
-    if (!lastResult) return;
-    download('warden.sarif', JSON.stringify(lastResult.sarif, null, 2), 'application/json');
-  });
-  $('#exportMd').addEventListener('click', () => {
-    if (!lastResult) return;
-    download('warden-report.md', lastResult.markdown || '', 'text/markdown');
-  });
+  $('#exportJson').addEventListener('click', () => { if (!lastResult) return; download('warden-report.json', JSON.stringify(lastResult, null, 2), 'application/json'); });
+  $('#exportSarif').addEventListener('click', () => { if (!lastResult) return; download('warden.sarif', JSON.stringify(lastResult.sarif, null, 2), 'application/json'); });
+  $('#exportMd').addEventListener('click', () => { if (!lastResult) return; download('warden-report.md', lastResult.markdown || '', 'text/markdown'); });
 
-  // ---- exposure graph (canvas force-directed) ----
+  // ---- exposure graph (upgraded canvas) ----
   const canvas = $('#graphCanvas');
   const ctx = canvas.getContext('2d');
-  let graphState = { nodes: [], edges: [], running: false, raf: null };
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
+  let graphState = { nodes: [], edges: [], raf: null, running: false };
   function renderGraph(graph) {
     if (!graph) return;
     const nodes = [];
     const nodeMap = new Map();
-    // secret nodes
     for (const s of graph.secretNodes) {
-      const n = { id: s.id, type: 'secret', label: s.label, severity: s.severity, risk: s.risk, x: 0, y: 0, vx: 0, vy: 0, r: 8 + (s.risk / 100) * 10 };
+      const n = { id: s.id, type: 'secret', label: s.label, severity: s.severity, risk: s.risk, x: 0, y: 0, vx: 0, vy: 0, r: 10 + (s.risk / 100) * 12, trail: [] };
       nodes.push(n); nodeMap.set(n.id, n);
     }
-    // file nodes
     for (const f of graph.fileNodes) {
-      const n = { id: f.id, type: 'file', label: f.label, x: 0, y: 0, vx: 0, vy: 0, r: 6 };
+      const n = { id: f.id, type: 'file', label: f.label, x: 0, y: 0, vx: 0, vy: 0, r: 7, trail: [] };
       nodes.push(n); nodeMap.set(n.id, n);
     }
-    // edges
-    const edges = graph.edges.map((e) => ({ from: nodeMap.get(e.from), to: nodeMap.get('file:' + e.to.split(':')[1] || e.to), line: e.line })).filter((e) => e.from && e.to);
-    // Actually edges 'to' is 'file:path' already? check: exposure.js pushes to: 'file:' + occ.file. And edge.from = hash. So e.to node id = 'file:path'. Good.
-    const edges2 = graph.edges.map((e) => ({ from: nodeMap.get(e.from), to: nodeMap.get(e.to), line: e.line })).filter((e) => e.from && e.to);
+    const edges = graph.edges.map((e) => ({ from: nodeMap.get(e.from), to: nodeMap.get(e.to), line: e.line, pulse: 0 })).filter((e) => e.from && e.to);
 
-    // init positions in circle
     const cx = canvas.width / 2, cy = canvas.height / 2;
     nodes.forEach((n, i) => {
       const a = (i / nodes.length) * Math.PI * 2;
-      const rad = 120 + Math.random() * 60;
+      const rad = 150 + Math.random() * 80;
       n.x = cx + Math.cos(a) * rad;
       n.y = cy + Math.sin(a) * rad;
     });
 
     graphState.nodes = nodes;
-    graphState.edges = edges2;
+    graphState.edges = edges;
     graphState.nodeMap = nodeMap;
     graphState.graph = graph;
 
-    // node detail on click
     canvas.onclick = (ev) => {
       const rect = canvas.getBoundingClientRect();
       const scaleX = canvas.width / rect.width;
@@ -292,30 +485,28 @@
       const my = (ev.clientY - rect.top) * scaleY;
       let hit = null;
       for (const n of nodes) {
-        if (Math.hypot(n.x - mx, n.y - my) <= n.r + 4) { hit = n; break; }
+        if (Math.hypot(n.x - mx, n.y - my) <= n.r + 6) { hit = n; break; }
       }
       showNodeDetail(hit, graph);
     };
 
     if (graphState.raf) cancelAnimationFrame(graphState.raf);
     if (reducedMotion) {
-      // single settle then draw
-      for (let i = 0; i < 200; i++) step(nodes, edges2, cx, cy);
+      for (let i = 0; i < 300; i++) stepGraph(nodes, edges, cx, cy);
       drawGraph();
     } else {
       graphState.running = true;
-      loop();
+      graphLoop();
     }
   }
 
-  function step(nodes, edges, cx, cy) {
-    // forces
+  function stepGraph(nodes, edges, cx, cy) {
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i], b = nodes[j];
         const dx = b.x - a.x, dy = b.y - a.y;
         const d = Math.hypot(dx, dy) || 1;
-        const f = 900 / (d * d);
+        const f = 1400 / (d * d);
         const fx = (dx / d) * f, fy = (dy / d) * f;
         a.vx -= fx; a.vy -= fy;
         b.vx += fx; b.vy += fy;
@@ -325,38 +516,46 @@
       const a = e.from, b = e.to;
       const dx = b.x - a.x, dy = b.y - a.y;
       const d = Math.hypot(dx, dy) || 1;
-      const target = 110;
-      const f = (d - target) * 0.02;
+      const target = 130;
+      const f = (d - target) * 0.018;
       const fx = (dx / d) * f, fy = (dy / d) * f;
       a.vx += fx; a.vy += fy;
       b.vx -= fx; b.vy -= fy;
+      // pulse propagation
+      e.pulse = (e.pulse + 0.02) % 1;
     }
     for (const n of nodes) {
-      // center gravity
-      n.vx += (cx - n.x) * 0.003;
-      n.vy += (cy - n.y) * 0.003;
-      n.vx *= 0.85; n.vy *= 0.85;
+      n.vx += (cx - n.x) * 0.0025;
+      n.vy += (cy - n.y) * 0.0025;
+      n.vx *= 0.82; n.vy *= 0.82;
       n.x += n.vx; n.y += n.vy;
-      // bounds
-      n.x = Math.max(n.r + 4, Math.min(canvas.width - n.r - 4, n.x));
-      n.y = Math.max(n.r + 4, Math.min(canvas.height - n.r - 4, n.y));
+      n.x = Math.max(n.r + 6, Math.min(canvas.width - n.r - 6, n.x));
+      n.y = Math.max(n.r + 6, Math.min(canvas.height - n.r - 6, n.y));
+      // trail
+      n.trail.push({ x: n.x, y: n.y });
+      if (n.trail.length > 8) n.trail.shift();
     }
   }
 
-  function loop() {
+  function graphLoop() {
     if (!graphState.running) return;
-    step(graphState.nodes, graphState.edges, canvas.width/2, canvas.height/2);
+    stepGraph(graphState.nodes, graphState.edges, canvas.width / 2, canvas.height / 2);
     drawGraph();
-    graphState.raf = requestAnimationFrame(loop);
+    graphState.raf = requestAnimationFrame(graphLoop);
   }
 
   function drawGraph() {
     const nodes = graphState.nodes, edges = graphState.edges;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    // edges
-    ctx.lineWidth = 1;
+    // edges with pulse
     for (const e of edges) {
-      ctx.strokeStyle = 'rgba(110,168,254,0.25)';
+      const grad = ctx.createLinearGradient(e.from.x, e.from.y, e.to.x, e.to.y);
+      grad.addColorStop(0, 'rgba(110,168,254,0.15)');
+      grad.addColorStop(e.pulse, 'rgba(255,122,26,0.9)');
+      grad.addColorStop(Math.min(1, e.pulse + 0.05), 'rgba(110,168,254,0.15)');
+      grad.addColorStop(1, 'rgba(110,168,254,0.15)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(e.from.x, e.from.y);
       ctx.lineTo(e.to.x, e.to.y);
@@ -366,24 +565,40 @@
     for (const n of nodes) {
       const isSecret = n.type === 'secret';
       const color = isSecret ? (n.risk >= 70 ? '#ff4d6d' : '#ff7a1a') : '#6ea8fe';
-      // glow for wide blast
-      if (isSecret && n.risk >= 70) {
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 12;
-      } else ctx.shadowBlur = 0;
+      // trail
+      if (n.trail.length > 1) {
+        ctx.strokeStyle = color + '40';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(n.trail[0].x, n.trail[0].y);
+        for (let i = 1; i < n.trail.length; i++) ctx.lineTo(n.trail[i].x, n.trail[i].y);
+        ctx.stroke();
+      }
+      // glow
+      const glow = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, n.r * 3);
+      glow.addColorStop(0, color + 'cc');
+      glow.addColorStop(1, color + '00');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r * 3, 0, Math.PI * 2);
+      ctx.fill();
+      // core
       ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
       ctx.beginPath();
       ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+      ctx.lineWidth = 1;
       ctx.stroke();
       // label
-      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#e6ecf5';
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#eaf0fa';
       ctx.font = '10px monospace';
       ctx.textAlign = 'center';
       const label = n.type === 'file' ? n.label.split('/').pop() : n.label;
-      ctx.fillText(label.slice(0, 16), n.x, n.y + n.r + 12);
+      ctx.fillText(label.slice(0, 18), n.x, n.y + n.r + 14);
     }
   }
 
@@ -415,9 +630,7 @@
 
   // ---- shortcuts ----
   const shortcutsModal = $('#shortcuts');
-  function toggleShortcuts(show) {
-    shortcutsModal.hidden = !show;
-  }
+  function toggleShortcuts(show) { shortcutsModal.hidden = !show; }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { toggleShortcuts(false); return; }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
@@ -435,4 +648,7 @@
   // ---- init ----
   showTab('scan');
   setStatus('ready');
+  // re-enable tilt/magnetic after dynamic content
+  enableTilt();
+  enableMagnetic();
 })();
