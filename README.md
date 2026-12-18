@@ -42,3 +42,10 @@ docker compose up
 ## Research
 
 Prior art and gaps: `docs/PRIOR_ART.md`. Design and honest scope: `docs/DESIGN.md`.
+
+
+## Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+See [SECURITY.md](SECURITY.md).
