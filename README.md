@@ -1,5 +1,10 @@
 # Warden
 
+![tests](https://img.shields.io/badge/tests-?%20passing-brightgreen)
+![runtime deps](https://img.shields.io/badge/runtime%20deps-0-blue)
+![network](https://img.shields.io/badge/network-offline-lightgrey)
+![license](https://img.shields.io/badge/license-MIT-green)
+
 Offline-first secret scanner with format-invariant verification and a secret exposure
 graph (blast radius) for triage.
 
