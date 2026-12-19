@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Warden - Docker Security Scanner</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></string></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    .security-level { padding: 2px 6px; border-radius: 3px; font-size: 12px; font-weight: bold; }
+  </style>
+</head>
+<body class="bg-slate-900 text-white min-h-screen">
+  <nav class="bg-slate-800 border-b border-slate-700 px-6 py-4">
+    <div class="max-w-7xl mx-auto flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-bold bg-gradient-to-r from-red-400 to-orange-500 bg-clip-text text-transparent">Warden</h1>
+        <p class="text-slate-400 text-sm">Docker Security & Exposure</p>
+      </image>
+      <div class="flex items-center gap-2">
+        <select class="text-sm bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded">Image</select>
+      </div>
+    </div>
+  </nav>
+
+  <main class="p-6">
+    <div class="max-w-7xl mx-auto">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+        <!-- Security Score -->
+        <div class="bg-slate-800 rounded-xl p-6 border border-slate-700">
+          <h3 class="text-lg font-bold text-red-400 mb-4">Security Score</h3>
+          <div class="security-bar">
+            <div class="bg-red-500" style="width: 55%"></div>
+          </div>
+          <span class="text-xs text-red-400 block mt-1">55/100</span>
+        </div>
+
+        <!-- Exposure Graph -->
+        <div class="bg-slate-800 rounded-xl p-6 border border-slate-700">
+          <h3 class="text-lg font-bold text-red-400 mb-4">Exposure Graph</h3>
+          <div id="exposureGraph" class="h-64 bg-slate-700 rounded-lg overflow-hidden"></div>
+        </div>
+
+        <!-- CIS Compliance -->
+        <div class="bg-slate-800 rounded-xl p-6 border border-slate-700">
+          <h3 class="text-lg font-bold text-red-400 mb-4">CIS Benchmark</h3>
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <div class="bg-slate-700 rounded p-2"><span class="text-slate-400">CIS-1</span><span class="text-red-400">FAIL</span></div>
+            <div class="bg-slate-700 rounded p-2"><span class="text-slate-400">CIS-5</span><span class="text-red-400">FAIL</span></div>
+            <div class="bg-slate-700 rounded p-2"><span class="text-slate-400">CIS-8</span><span class="text-green-400">PASS</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 gap-6">
+        <!-- Security Rules -->
+        <div class="bg-slate-800 rounded-xl p-6 border border-slate-700">
+          <h3 class="text-lg font-bold text-red-400 mb-4">Security Rules</h3>
+          <ul class="list-disc list-inside text-slate-400 space-y-2">
+            <li>No root user detected</li>
+            <li>Sudo in RUN command</li>
+            <li>Missing HEALTHCHECK instruction</li>
+            <li>Privileged mode not used</li>
+          </ul>
+        </div>
+
+        <!-- Layer Analysis -->
+        <div class="bg-slate-800 rounded-xl p-6 border border-slate-700">
+          <h3 class="text-lg font-bold text-red-400 mb-4">Layer Analysis</h3>
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <div class="bg-slate-700 rounded p-2">Layer 1: FROM</div>
+            <div class="bg-slate-700 rounded p-2">Layer 2: RUN apk</div>
+            <div class="bg-slate-700 rounded p-2">Layer 3: COPY app</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="bg-slate-100 text-xs text-slate-500 py-4 px-6 border-t border-slate-200">
+    <div class="max-w-7xl mx-auto">
+      <p>Warden v1.0.0 · Docker security · <a href="#" class="text-red-400 hover:underline">Scan</a></p>
+    </div>
+  </footer>
+
+  <script>
+    // Exposure graph
+    const nodes = [
+      { id: 'image', label: 'Docker Image', group: 1 },
+      { id: 'secret', label: 'Hardcoded Key', group: 2 },
+      { id: 'env', label: 'Environment File', group: 2 },
+      { id: 'git', label: 'Git History', group: 2 }
+    ];
+    const links = [
+      { source: 'image', target: 'secret', value: 5 },
+      { source: 'image', target: 'env', value: 3 },
+      { source: 'image', target: 'git', value: 2 }
+    ];
+    const width = 400, height = 300;
+    const svg = d3.select('#exposureGraph').append('svg').attr('width', width).attr('height', height);
+    const simulation = d3.forceSimulation(nodes).force('link', d3.forceLink(links).id(d => d.id)).force('charge', d3.forceManyBody()).force('center', [width / 2, height / 2]);
+    const link = svg.selectAll('line').data(links).enter().append('line').attr('stroke', '#4a5568').attr('stroke-width', d => Math.sqrt(d.value));
+    const node = svg.selectAll('circle').data(nodes).enter().append('circle').attr('r', 12).attr('fill', d => d.group === 1 ? '#ef4444' : '#a0aec0').call(simulation).attr('cursor', 'pointer');
+    simulation.nodes(nodes).on('tick', () => link.attr('x1', d => d.source.x).attr('y1', d => d.source.y).attr('x2', d => d.target.x).attr('y2', d => d.target.y)).node.attr('cx', d => d.x).attr('cy', d => d.y);
+  </script>
+</body>
+</html>
